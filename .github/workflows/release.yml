@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish Versioned Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+    steps:
+      - name: Validate semantic version
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Invalid semantic version"
+            exit 1
+          fi
+
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Authenticate to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io \
+            --username "${{ github.actor }}" \
+            --password-stdin
+
+      - name: Resolve tested image digest
+        run: |
+          set -eo pipefail
+
+          DIGEST=$(docker buildx imagetools inspect \
+            "$IMAGE_NAME:sha-$GITHUB_SHA" \
+            --format '{{.Manifest.Digest}}')
+
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+
+          echo "IMAGE_DIGEST=$DIGEST" >> "$GITHUB_ENV"
+
+      - name: Publish semantic version
+        run: |
+          docker buildx imagetools create \
+            --prefer-index=false \
+            --tag "$IMAGE_NAME:$VERSION" \
+            "$IMAGE_NAME@$IMAGE_DIGEST"
+
+      - name: Verify release digest
+        run: |
+          RELEASE_DIGEST=$(docker buildx imagetools inspect \
+            "$IMAGE_NAME:$VERSION" \
+            --format '{{.Manifest.Digest}}')
+
+          test "$IMAGE_DIGEST" = "$RELEASE_DIGEST"
+
+          echo "Successfully published $IMAGE_NAME:$VERSION"
+
+      - name: Logout from GHCR
+        if: always()
+        run: docker logout ghcr.io
