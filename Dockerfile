@@ -23,6 +23,20 @@ FROM python:3.13-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# Apply targeted OS security updates
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends --only-upgrade \
+    libc6 \
+    libc-bin \
+    libssl3t64 \
+    openssl \
+    openssl-provider-legacy \
+    libzstd1 && \
+    rm -rf /var/lib/apt/lists/*
+
+# Remove unnecessary runtime package manager
+RUN python -m pip uninstall -y pip
+
 WORKDIR /app
 
 RUN groupadd --gid 10001 appgroup && \
