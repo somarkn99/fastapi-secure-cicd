@@ -129,6 +129,21 @@ jobs:
             http://127.0.0.1:8080/health \
             | jq -e '.status == "healthy"'
 
+      - name: Export tested Docker image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker save fastapi-secure-cicd:ci \
+            -o "${{ runner.temp }}/image.tar"
+
+      - name: Upload tested Docker image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Show container logs on failure
         if: failure()
         run: |
@@ -139,6 +154,54 @@ jobs:
         if: always()
         run: docker compose down
 
+
+  publish:
+    name: Publish Docker Image
+    runs-on: ubuntu-latest
+    needs: docker
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    timeout-minutes: 10
+
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+    steps:
+      - name: Download tested Docker image
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image
+          path: ${{ runner.temp }}
+
+      - name: Load Docker image
+        run: docker load -i "${{ runner.temp }}/image.tar"
+
+      - name: Authenticate to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io \
+            --username "${{ github.actor }}" \
+            --password-stdin
+
+      - name: Tag Docker image
+        run: |
+          docker tag fastapi-secure-cicd:ci "$IMAGE_NAME:sha-$GITHUB_SHA"
+          docker tag fastapi-secure-cicd:ci "$IMAGE_NAME:latest"
+
+      - name: Push Docker image
+        run: |
+          docker push "$IMAGE_NAME:sha-$GITHUB_SHA"
+          docker push "$IMAGE_NAME:latest"
+
+      - name: Logout from GHCR
+        if: always()
+        run: docker logout ghcr.io
 
   secret-scanning:
     name: Secret Scanning
